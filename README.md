@@ -204,6 +204,8 @@ Webmail bringt keinen eigenen CalDAV/CardDAV-Server mit. Unter **Einstellungen �
 
 Die Daten bleiben auf dem Server und sind weiterhin mit Handy, Thunderbird usw. synchron.
 
+**Abonnieren**: Nach dem Verbinden zeigt die Webmail alle gefundenen Kalender und Adressbücher zur Auswahl; nur angehakte erscheinen in Kalender, Kontakten und Adressvorschlägen. Unter *Einstellungen → Kalender & Kontakte* lässt sich das je Server jederzeit per Häkchen ändern (wird sofort gespeichert). Neu auf dem Server angelegte Kalender/Adressbücher erscheinen automatisch und können dort abbestellt werden. Abbestellen ändert nichts auf dem Server.
+
 ### Serientermine
 
 Im Termin-Dialog unter **Wiederholung**: täglich, wöchentlich (mit Wochentagen), monatlich oder jährlich, jeweils „alle n Tage/Wochen/…“, endet nie, an einem Datum oder nach einer Anzahl Terminen.

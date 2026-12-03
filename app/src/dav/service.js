@@ -19,7 +19,7 @@ function externalClient(row) {
 }
 
 function toSource(r) {
-  return { id: String(r.id), name: r.name, url: r.url, username: r.username, client: externalClient(r) };
+  return { id: String(r.id), name: r.name, url: r.url, username: r.username, excluded: new Set(r.excluded || []), client: externalClient(r) };
 }
 
 /** Alle Quellen: eingebundene Server + lokale Adressbücher (immer vorhanden) */
@@ -35,14 +35,22 @@ async function getSource(user, sourceId) {
   return toSource(row);
 }
 
-async function collections(user, source, { fresh = false } = {}) {
+/**
+ * Kalender/Adressbücher eines Servers. Standard: nur abonnierte; all=true: alle mit Kennzeichen „subscribed“
+ * (für die Einstellungen).
+ */
+async function collections(user, source, { fresh = false, all = false } = {}) {
   const key = `${user.id}:${source.id}`;
   const cached = collectionCache.get(key);
-  if (!fresh && cached && cached.until > Date.now()) return cached.list;
-  let list = await source.client.discover();
-  list = list.map((c) => ({ ...c, sourceId: source.id, sourceName: source.name }));
-  collectionCache.set(key, { until: Date.now() + 5 * 60000, list });
-  return list;
+  let list;
+  if (!fresh && cached && cached.until > Date.now()) list = cached.list;
+  else {
+    list = (await source.client.discover()).map((c) => ({ ...c, sourceId: source.id, sourceName: source.name }));
+    collectionCache.set(key, { until: Date.now() + 5 * 60000, list });
+  }
+  const ex = source.excluded || new Set();
+  const marked = list.map((c) => ({ ...c, subscribed: !ex.has(c.url) }));
+  return all ? marked : marked.filter((c) => c.subscribed);
 }
 
 function invalidate(user, sourceId) {

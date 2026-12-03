@@ -22,7 +22,7 @@ function router() {
 
   // ------------------------------------------------------------ Quellen
   r.get('/dav/sources', wrap(async (req, res) => {
-    const rows = await db.many('SELECT id, name, url, username, allow_insecure_tls FROM dav_sources WHERE user_id = $1 ORDER BY id', [req.user.id]);
+    const rows = await db.many('SELECT id, name, url, username, allow_insecure_tls, excluded FROM dav_sources WHERE user_id = $1 ORDER BY id', [req.user.id]);
     res.json({ sources: rows });
   }));
 
@@ -42,7 +42,24 @@ function router() {
       'INSERT INTO dav_sources (user_id, name, url, username, password) VALUES ($1,$2,$3,$4,$5) RETURNING id',
       [req.user.id, String(name || new URL(url).hostname), url, String(username || ''), encrypt(password)]);
     svc.invalidate(req.user);
-    res.json({ id: row.id, found: found.length });
+    // Gefundene Sammlungen zurückgeben – der Benutzer wählt danach aus, was er abonnieren will
+    res.json({ id: row.id, found: found.length, collections: found.map((c) => ({ url: c.url, name: c.name, type: c.type, color: c.color || null })) });
+  }));
+
+  /** Abonnierte Sammlungen bzw. Namen eines Servers ändern: excluded = nicht abonnierte URLs */
+  r.patch('/dav/sources/:id', wrap(async (req, res) => {
+    const id = parseInt(req.params.id, 10) || 0;
+    const row = await db.one('SELECT id FROM dav_sources WHERE id = $1 AND user_id = $2', [id, req.user.id]);
+    if (!row) return res.status(404).json({ error: 'Server nicht gefunden' });
+    if (Array.isArray(req.body.excluded)) {
+      const ex = [...new Set(req.body.excluded.map((u) => String(u)).filter((u) => u && u.length < 2000))].slice(0, 500);
+      await db.query('UPDATE dav_sources SET excluded = $3 WHERE id = $1 AND user_id = $2', [id, req.user.id, ex]);
+    }
+    if (typeof req.body.name === 'string' && req.body.name.trim()) {
+      await db.query('UPDATE dav_sources SET name = $3 WHERE id = $1 AND user_id = $2', [id, req.user.id, req.body.name.trim().slice(0, 100)]);
+    }
+    svc.invalidate(req.user);
+    res.json({ ok: true });
   }));
 
   r.delete('/dav/sources/:id', wrap(async (req, res) => {
@@ -53,7 +70,7 @@ function router() {
 
   // ------------------------------------------------------------ Collections
   r.get('/dav/collections', wrap(async (req, res) => {
-    const out = await svc.allCollections(req.user, { fresh: req.query.fresh === '1' });
+    const out = await svc.allCollections(req.user, { fresh: req.query.fresh === '1', all: req.query.all === '1' });
     res.json(out);
   }));
 
@@ -70,7 +87,7 @@ function router() {
     let home = await source.client.homeSet(type === 'addressbook' ? 'addressbook' : 'calendar').catch(() => null);
     if (!home) {
       // Fallback: neben einer vorhandenen Sammlung gleichen Typs anlegen
-      const existing = (await svc.collections(req.user, source)).find((c) => c.type === type);
+      const existing = (await svc.collections(req.user, source, { all: true })).find((c) => c.type === type);
       if (!existing) return res.status(400).json({ error: 'Auf diesem Server kann kein Speicherort ermittelt werden' });
       home = existing.url.replace(/[^/]+\/?$/, '');
     }

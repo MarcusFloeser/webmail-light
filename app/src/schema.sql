@@ -124,6 +124,8 @@ CREATE TABLE IF NOT EXISTS dav_sources (
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS dav_sources_user_idx ON dav_sources(user_id);
+-- Nicht abonnierte Kalender/Adressbücher eines Servers (URLs); neue Sammlungen erscheinen automatisch
+ALTER TABLE dav_sources ADD COLUMN IF NOT EXISTS excluded TEXT[] NOT NULL DEFAULT '{}';
 
 -- v2: Anmeldung über IMAP
 ALTER TABLE users ADD COLUMN IF NOT EXISTS auth_source TEXT NOT NULL DEFAULT 'local';  -- local | imap

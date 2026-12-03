@@ -381,14 +381,34 @@ async function davSection(c) {
   let cols = { collections: [], errors: [] };
   try {
     info = await get('/dav/sources');
-    cols = await get('/dav/collections', { fresh: 1 });
+    cols = await get('/dav/collections', { fresh: 1, all: 1 });
   } catch (err) {
     clear(c, h('div', { class: 'banner banner-error' }, err.message));
     return;
   }
-  const colRows = (sourceId) => cols.collections.filter((x) => x.sourceId === sourceId).map((x) => h('li', {},
-    x.type === 'calendar' ? h('span', { class: 'cal-dot', style: { background: x.color || '#3b6fd8' } }) : icon('contacts', 14),
-    ' ', x.name, ' ', h('span', { class: 'muted small' }, x.type === 'calendar' ? 'Kalender' : 'Adressbuch')));
+  // Abonnieren je Kalender/Adressbuch: Häkchen = in der Webmail sichtbar (wird sofort gespeichert)
+  const colRows = (s) => {
+    const list = cols.collections.filter((x) => x.sourceId === String(s.id));
+    const excluded = new Set(s.excluded || []);
+    if (!list.length) return [h('li', { class: 'muted small' }, 'Keine Kalender oder Adressbücher gefunden')];
+    return list.map((x) => {
+      const cb = h('input', { type: 'checkbox', checked: x.subscribed !== false, 'aria-label': `${x.name} abonnieren` });
+      cb.addEventListener('change', async () => {
+        if (cb.checked) excluded.delete(x.url); else excluded.add(x.url);
+        try {
+          await patch(`/dav/sources/${s.id}`, { excluded: [...excluded] });
+          s.excluded = [...excluded];
+          toast(cb.checked ? `„${x.name}“ abonniert` : `„${x.name}“ nicht mehr abonniert`);
+        } catch (err) {
+          cb.checked = !cb.checked;
+          toast(err.message, 'error');
+        }
+      });
+      return h('li', {}, h('label', { class: 'check col-sub' }, cb,
+        x.type === 'calendar' ? h('span', { class: 'cal-dot', style: { background: x.color || '#3b6fd8' } }) : icon('contacts', 14),
+        ' ', x.name, ' ', h('span', { class: 'muted small' }, x.type === 'calendar' ? 'Kalender' : 'Adressbuch')));
+    });
+  };
 
   clear(c,
     h('div', { class: 'section-head' }, h('h2', {}, 'Kalender & Kontakte'),
@@ -399,7 +419,8 @@ async function davSection(c) {
     h('h3', {}, 'Server'),
     info.sources.length ? h('div', { class: 'card-list' }, info.sources.map((s) => h('div', { class: 'ident-card' },
       h('div', { class: 'grow' }, h('strong', {}, s.name), h('div', { class: 'muted small' }, `${s.url} · ${s.username}`),
-        h('ul', { class: 'col-list' }, colRows(String(s.id)))),
+        h('p', { class: 'muted small col-hint' }, 'Abonniert – nur angehakte Kalender und Adressbücher erscheinen in der Webmail:'),
+        h('ul', { class: 'col-list' }, colRows(s))),
       iconButton('trash', 'Entfernen', async () => {
         if (!(await confirmDialog('Server entfernen', `„${s.name}“ entfernen? Die Daten auf dem Server bleiben erhalten.`, { confirmLabel: 'Entfernen' }))) return;
         await del(`/dav/sources/${s.id}`);
@@ -442,10 +463,46 @@ function addSourceDialog(c) {
       { label: 'Abbrechen' },
       { label: 'Verbinden', primary: true, onClick: async () => {
         const r = await post('/dav/sources', formValues(form));
-        toast(`${r.found} Kalender/Adressbücher gefunden`, 'success');
-        davSection(c);
+        // Gleich auswählen, was abonniert werden soll
+        setTimeout(() => chooseCollectionsDialog(r, () => davSection(c)), 0);
       } },
     ],
+  });
+}
+
+/** Nach dem Verbinden: Kalender und Adressbücher zum Abonnieren auswählen (Standard: alle) */
+function chooseCollectionsDialog(r, done) {
+  const list = r.collections || [];
+  const boxes = list.map((x) => ({ x, cb: h('input', { type: 'checkbox', checked: true }) }));
+  const group = (type, title) => {
+    const items = boxes.filter((b) => b.x.type === type);
+    if (!items.length) return null;
+    return h('div', { class: 'col-group' }, h('h3', {}, `${title} (${items.length})`),
+      h('ul', { class: 'col-list' }, items.map(({ x, cb }) => h('li', {}, h('label', { class: 'check col-sub' }, cb,
+        type === 'calendar' ? h('span', { class: 'cal-dot', style: { background: x.color || '#3b6fd8' } }) : icon('contacts', 14), ' ', x.name)))));
+  };
+  const setAll = (v) => boxes.forEach((b) => { b.cb.checked = v; });
+  let saved = false;
+  modal({
+    title: 'Was möchtest du abonnieren?',
+    body: h('div', { class: 'col-choose' },
+      h('p', { class: 'muted small' }, `${list.length} Kalender/Adressbücher gefunden. Nur angehakte erscheinen in der Webmail – das lässt sich jederzeit unter Kalender & Kontakte ändern.`),
+      h('div', { class: 'row-btns' },
+        h('button', { type: 'button', class: 'btn btn-small', onClick: () => setAll(true) }, 'Alle'),
+        h('button', { type: 'button', class: 'btn btn-small', onClick: () => setAll(false) }, 'Keine')),
+      group('calendar', 'Kalender'),
+      group('addressbook', 'Adressbücher')),
+    actions: [{
+      label: 'Abonnieren', primary: true, onClick: async () => {
+        const excluded = boxes.filter((b) => !b.cb.checked).map((b) => b.x.url);
+        if (excluded.length) await patch(`/dav/sources/${r.id}`, { excluded });
+        saved = true;
+        const n = boxes.length - excluded.length;
+        toast(`${n} von ${boxes.length} abonniert`, 'success');
+        done();
+      },
+    }],
+    onClose: () => { if (!saved) done(); },
   });
 }
 
