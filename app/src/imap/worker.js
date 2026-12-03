@@ -47,6 +47,10 @@ function imapOptions(acc) {
   };
 }
 
+// Verbindungen regelmässig erneuern: nach einer Postfach-Migration (neuer Server unter gleichem Namen,
+// verschobener Speicher) zeigen lange offene Verbindungen sonst weiter den alten Stand.
+const MAX_CONN_AGE_MS = Math.max(5, parseInt(process.env.IMAP_MAX_CONNECTION_MINUTES, 10) || 30) * 60000;
+
 class AccountWorker {
   constructor(account) {
     this.account = account;
@@ -111,16 +115,34 @@ class AccountWorker {
 
   async client() {
     if (this.stopped) throw new Error('Konto ist deaktiviert');
-    if (this.cmd && this.cmd.usable) return this.cmd;
+    if (this.cmd && this.cmd.usable && Date.now() - (this.cmd._wmSince || 0) < MAX_CONN_AGE_MS) return this.cmd;
     if (this.cmdConnecting) return this.cmdConnecting;
+    const old = this.cmd && this.cmd.usable ? this.cmd : null;
     this.cmdConnecting = (async () => {
-      const c = this.makeClient();
-      c.on('close', () => { if (this.cmd === c) this.cmd = null; });
-      await c.connect();
-      this.cmd = c;
+      const c = await this.connectFresh();
+      this.useCmd(c);
       return c;
-    })().finally(() => { this.cmdConnecting = null; });
+    })().catch((err) => {
+      // Erneuerung fehlgeschlagen: alte, noch nutzbare Verbindung weiter verwenden
+      if (old && old.usable) return old;
+      throw err;
+    }).finally(() => { this.cmdConnecting = null; });
     return this.cmdConnecting;
+  }
+
+  async connectFresh() {
+    const c = this.makeClient();
+    c.on('close', () => { if (this.cmd === c) this.cmd = null; });
+    await c.connect();
+    c._wmSince = Date.now();
+    return c;
+  }
+
+  /** Neue Befehlsverbindung übernehmen; die alte erst nach einer Minute schliessen (laufende Befehle) */
+  useCmd(c) {
+    const old = this.cmd;
+    this.cmd = c;
+    if (old && old !== c) setTimeout(() => { old.logout().catch(() => { try { old.close(); } catch (_) { /* ignore */ } }); }, 60000).unref();
   }
 
   /** Hält INBOX per IDLE offen und triggert bei Änderungen einen Ordner-Sync. */
@@ -133,19 +155,27 @@ class AccountWorker {
         if (this.stopped) { await c.logout().catch(() => {}); break; }
         this.idle = c;
         await c.mailboxOpen('INBOX', { readOnly: true });
+        const recycled = backoff === 0;
         backoff = 5000;
         const trigger = () => this.scheduleFolderSync('INBOX', 300);
         c.on('exists', trigger);
         c.on('expunge', trigger);
         c.on('flags', trigger);
+        // Nach einer Erneuerung: in der Lücke eingetroffene Mails abholen
+        if (recycled) trigger();
+        // Nach MAX_CONN_AGE neu verbinden (siehe oben)
+        const timer = setTimeout(() => { c._wmRecycle = true; c.logout().catch(() => { try { c.close(); } catch (_) { /* ignore */ } }); }, MAX_CONN_AGE_MS);
         // imapflow geht nach kurzer Inaktivität automatisch in IDLE.
         await new Promise((resolve) => c.once('close', resolve));
+        clearTimeout(timer);
+        if (c._wmRecycle) { if (this.idle === c) this.idle = null; backoff = 0; continue; }
       } catch (err) {
         this.log('IDLE-Verbindung:', err.message);
         try { c.close(); } catch (_) { /* ignore */ }
       }
       if (this.idle === c) this.idle = null;
       if (this.stopped) break;
+      if (backoff < 5000) backoff = 5000; // nach einer Erneuerung nicht in eine schnelle Schleife geraten
       await sleep(backoff);
       backoff = Math.min(backoff * 2, 10 * 60000);
     }
@@ -273,10 +303,38 @@ class AccountWorker {
     });
   }
 
-  async syncFolderList(c) {
-    const list = await c.list({
-      statusQuery: { messages: true, unseen: true, uidNext: true, uidValidity: true, highestModseq: true },
-    });
+  async syncFolderList(c, { verified = false } = {}) {
+    const LIST_OPTS = { statusQuery: { messages: true, unseen: true, uidNext: true, uidValidity: true, highestModseq: true } };
+    let list = await c.list(LIST_OPTS);
+    if (!verified) {
+      // Fehlen bisher bekannte Ordner, mit einer frischen Verbindung gegenprüfen, bevor sie gelöscht werden:
+      // nach einer Migration kann eine alte Verbindung noch den alten (leeren) Stand zeigen.
+      const known = (await db.many('SELECT path FROM folders WHERE account_id = $1', [this.id])).map((r) => r.path);
+      const seen = new Set(list.map((e) => e.path));
+      const missing = known.filter((p) => !seen.has(p));
+      if (missing.length) {
+        let fresh = null;
+        try {
+          fresh = await this.connectFresh();
+          const list2 = await fresh.list(LIST_OPTS);
+          const seen2 = new Set(list2.map((e) => e.path));
+          if (missing.some((p) => seen2.has(p))) {
+            this.log(`Ordnerliste der bisherigen Verbindung veraltet (${missing.length} Ordner fehlten) – neu verbunden`);
+            if (c === this.cmd) { this.useCmd(fresh); fresh = null; }
+            list = list2;
+            // IDLE-Verbindung ebenfalls erneuern
+            if (this.idle) { const ic = this.idle; ic._wmRecycle = true; ic.logout().catch(() => { try { ic.close(); } catch (_) { /* ignore */ } }); }
+          }
+        } catch (err) {
+          this.log('Gegenprüfung der Ordnerliste:', err.message);
+          // Im Zweifel nichts löschen
+          const folders = await db.many('SELECT * FROM folders WHERE account_id = $1', [this.id]);
+          return { folders, statuses: new Map(list.filter((e) => e.status).map((e) => [e.path, e.status])), partial: true };
+        } finally {
+          if (fresh) fresh.logout().catch(() => { try { fresh.close(); } catch (_) { /* ignore */ } });
+        }
+      }
+    }
     const statuses = new Map();
     const paths = [];
     let structural = false;

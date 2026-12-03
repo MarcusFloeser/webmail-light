@@ -566,7 +566,50 @@ function eventDialog(ev, day) {
   const syncTime = () => { sTime.hidden = allDay.checked; eTime.hidden = allDay.checked; };
   allDay.addEventListener('change', syncTime);
   syncTime();
-  sDate.addEventListener('change', () => { if (sDate.value && eDate.value < sDate.value) eDate.value = sDate.value; rr.refresh(); });
+  // Beginn ändern → Ende mit gleicher Dauer mitziehen (neue Termine: 1 Stunde), wie in Outlook/Google
+  const startAt = () => {
+    const t = parseTime(sTime.value);
+    return sDate.value && (allDay.checked || t) ? new Date(`${sDate.value}T${allDay.checked ? '00:00' : t}`) : null;
+  };
+  const endAt = () => {
+    const t = parseTime(eTime.value);
+    return eDate.value && (allDay.checked || t) ? new Date(`${eDate.value}T${allDay.checked ? '00:00' : t}`) : null;
+  };
+  const measure = () => {
+    const a = startAt();
+    const b = endAt();
+    return a && b && b > a ? b - a : (allDay.checked ? 0 : 3600000);
+  };
+  let duration = measure();
+  const followStart = () => {
+    const a = startAt();
+    if (!a) return;
+    const b = new Date(a.getTime() + (allDay.checked ? Math.max(0, duration) : Math.max(duration, 60000)));
+    eDate.value = ymd(b);
+    if (!allDay.checked) eTime.value = hm(b);
+    eTime.classList.remove('invalid');
+  };
+  let lastStart = `${sDate.value} ${parseTime(sTime.value) || ''}`;
+  const onStart = () => {
+    const key = `${sDate.value} ${parseTime(sTime.value) || ''}`;
+    if (key === lastStart) return;
+    lastStart = key;
+    followStart();
+  };
+  sDate.addEventListener('change', () => { onStart(); rr.refresh(); });
+  sTime.addEventListener('change', onStart);
+  // Auswahl aus der Liste bzw. vollständig getippte Uhrzeit sofort übernehmen
+  sTime.addEventListener('input', () => { if (/^\s*\d{1,2}[:.]\d{2}\s*$/.test(sTime.value) && parseTime(sTime.value)) onStart(); });
+  // Ende von Hand geändert → neue Dauer merken
+  const onEnd = () => {
+    const a = startAt();
+    const b = endAt();
+    if (a && b && b > a) duration = b - a;
+  };
+  eDate.addEventListener('change', onEnd);
+  eTime.addEventListener('change', onEnd);
+  eTime.addEventListener('input', () => { if (/^\s*\d{1,2}[:.]\d{2}\s*$/.test(eTime.value) && parseTime(eTime.value)) onEnd(); });
+  allDay.addEventListener('change', () => { duration = measure(); });
 
   const recurring = !!(ev && ev.recurring);
 

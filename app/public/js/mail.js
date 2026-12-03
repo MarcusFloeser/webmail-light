@@ -959,12 +959,19 @@ function fillBody(container, m, p, forceRemote = false) {
 
   const atts = p.attachments || [];
   if (atts.length) {
-    container.appendChild(h('div', { class: 'attachments' }, atts.map((a) => h('a', {
-      class: 'att', href: `/api/messages/${m.id}/attachments/${a.idx}`, download: a.filename, title: a.filename,
-    },
-    icon('clip', 15),
-    h('span', { class: 'att-name' }, a.filename),
-    h('span', { class: 'att-size' }, fileSize(a.size))))));
+    container.appendChild(h('div', { class: 'attachments' }, atts.map((a) => {
+      const url = `/api/messages/${m.id}/attachments/${a.idx}`;
+      const label = [icon('clip', 15), h('span', { class: 'att-name' }, a.filename), h('span', { class: 'att-size' }, fileSize(a.size))];
+      if (!viewable(a)) return h('a', { class: 'att', href: url, download: a.filename, title: `${a.filename} herunterladen` }, ...label);
+      // PDF, Bilder, Text: Klick öffnet im Browser (neuer Tab), Pfeil lädt herunter
+      return h('span', { class: 'att att-split' },
+        h('a', {
+          class: 'att-open', href: `${url}?inline=1`, target: '_blank', rel: 'noopener', title: `${a.filename} öffnen`,
+          // normaler Klick: Vorschau in der Webmail (funktioniert auch als installierte App); Strg/Mittelklick: neuer Tab
+          onClick: (e) => { if (e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return; e.preventDefault(); previewAttachment(a, url); },
+        }, ...label),
+        h('a', { class: 'att-dl', href: url, download: a.filename, title: 'Herunterladen', 'aria-label': `${a.filename} herunterladen` }, icon('download', 15)));
+    })));
   }
   if (p.listUnsubscribe) {
     container.appendChild(h('div', { class: 'unsub' },
@@ -981,6 +988,35 @@ window.addEventListener('wm-appearance', () => {
     } catch { /* ignore */ }
   }
 });
+
+/** Anhang in einer Vorschau über der Webmail anzeigen (PDF, Bild, Text) */
+export function previewAttachment(a, url) {
+  const src = `${url}?inline=1`;
+  const isImg = /^image\//i.test(a.contentType || '');
+  const view = isImg
+    ? h('img', { src, alt: a.filename, class: 'pv-img' })
+    : h('iframe', { src, class: 'pv-frame', title: a.filename });
+  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  const close = () => { overlay.remove(); document.removeEventListener('keydown', onKey); };
+  const overlay = h('div', { class: 'pv-overlay', role: 'dialog', 'aria-modal': 'true', 'aria-label': a.filename },
+    h('div', { class: 'pv-bar' },
+      icon('clip', 16),
+      h('span', { class: 'pv-name', title: a.filename }, a.filename),
+      h('span', { class: 'pv-size' }, fileSize(a.size)),
+      h('span', { class: 'pv-spacer' }),
+      h('a', { class: 'btn btn-small', href: url, download: a.filename }, icon('download', 15), h('span', { class: 'pv-lbl' }, 'Herunterladen')),
+      h('a', { class: 'btn btn-small', href: src, target: '_blank', rel: 'noopener', title: 'In eigenem Fenster bzw. Tab öffnen' }, h('span', { class: 'pv-lbl' }, 'Eigenes Fenster')),
+      iconButton('close', 'Schliessen (Esc)', close)),
+    h('div', { class: 'pv-body', onClick: (e) => { if (e.target === e.currentTarget) close(); } }, view));
+  document.body.appendChild(overlay);
+  document.addEventListener('keydown', onKey);
+}
+
+/** Kann der Browser den Anhang selbst anzeigen? (PDF auch bei falschem Typ an der Endung erkannt; der Server prüft den Inhalt) */
+function viewable(a) {
+  const t = String(a.contentType || '').toLowerCase();
+  return t === 'application/pdf' || /\.pdf$/i.test(a.filename || '') || /^image\/(png|jpe?g|gif|webp)$/.test(t) || t === 'text/plain';
+}
 
 function htmlFrame(html, allowRemote) {
   const csp = `default-src 'none'; style-src 'unsafe-inline' ${allowRemote ? 'https: http:' : ''}; img-src data: blob: ${allowRemote ? 'https: http:' : ''}; font-src data: ${allowRemote ? 'https:' : ''}`;

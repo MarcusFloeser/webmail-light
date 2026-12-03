@@ -590,12 +590,25 @@ function router() {
     const a = (parsed.attachments || [])[parseInt(req.params.idx, 10)];
     if (!a) throw httpError(404, 'Anhang nicht gefunden');
     const filename = a.filename || `anhang-${req.params.idx}`;
-    const inline = req.query.inline === '1' && /^(image\/(png|jpe?g|gif|webp)|application\/pdf|text\/plain)$/i.test(a.contentType);
-    res.setHeader('Content-Type', inline ? a.contentType : 'application/octet-stream');
+    const content = a.content || Buffer.alloc(0);
+    // PDF am Inhalt erkennen (oft als application/octet-stream verschickt) – nur echte PDFs im Browser öffnen
+    const isPdf = content.subarray(0, 5).toString('latin1') === '%PDF-';
+    const type = String(a.contentType || '').toLowerCase();
+    const viewType = isPdf ? 'application/pdf'
+      : /^image\/(png|jpe?g|gif|webp)$/.test(type) ? type
+        : type === 'text/plain' ? 'text/plain; charset=utf-8' : null;
+    const inline = req.query.inline === '1' && !!viewType;
+    res.setHeader('Content-Type', inline ? viewType : 'application/octet-stream');
     res.setHeader('Content-Disposition', `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(filename)}`);
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox");
-    res.end(a.content);
+    res.setHeader('Cache-Control', 'private, no-store');
+    if (inline && isPdf) {
+      // Der PDF-Betrachter des Browsers läuft nicht in einer CSP-Sandbox – PDFs werden dort ohnehin isoliert dargestellt
+      res.removeHeader('Content-Security-Policy');
+    } else {
+      res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox");
+    }
+    res.end(content);
   }));
 
   r.get('/messages/:id/source', wrap(async (req, res) => {

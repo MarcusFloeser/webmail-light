@@ -81,6 +81,11 @@ services:
       SYSTEM_SMTP_PASSWORD: ${SYSTEM_SMTP_PASSWORD:-}
       SYSTEM_SMTP_TLS_INSECURE: ${SYSTEM_SMTP_TLS_INSECURE:-false}
       SYSTEM_MAIL_FROM: ${SYSTEM_MAIL_FROM:-}
+      PDF_SERVICE_URL: ${PDF_SERVICE_URL:-http://webmail-pdf:3000}
+      DEEPL_API_KEY: ${DEEPL_API_KEY:-}
+      TRANSLATE_URL: ${TRANSLATE_URL:-http://webmail-translate:5000}
+      TRANSLATE_API_KEY: ${TRANSLATE_API_KEY:-}
+      TRANSLATE_MAX_CHARS: ${TRANSLATE_MAX_CHARS:-50000}
       TZ: ${TZ:-Europe/Zurich}
     ports:
       - "${HTTP_BIND:-127.0.0.1}:${HTTP_PORT:-8080}:8080"
@@ -88,7 +93,7 @@ services:
 
   # Wandelt beim Drucken „jede Mail als eigene PDF-Datei“ um (Chromium).
   # Nur im internen Netz ohne Internetzugang; lädt ausschliesslich die übergebene Datei, ohne JavaScript.
-  # Nicht benötigt? Dienst entfernen und PDF_SERVICE_URL= (leer) in .env setzen.
+  # Nicht benötigt? Dienst entfernen und PDF_SERVICE_URL=off in .env setzen.
   pdf:
     image: gotenberg/gotenberg:8
     restart: unless-stopped
@@ -111,7 +116,7 @@ services:
     profiles: [translate]
     restart: unless-stopped
     environment:
-      LT_LOAD_ONLY: ${TRANSLATE_LANGUAGES:-de,en,fr}
+      LT_LOAD_ONLY: ${TRANSLATE_LANGUAGES:-de,en,fr,it,es}
       LT_DISABLE_WEB_UI: "true"
       LT_UPDATE_MODELS: "true"
     volumes:
