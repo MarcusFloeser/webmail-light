@@ -457,14 +457,14 @@ function router() {
 
     const rows = await db.many(
       `WITH page AS (
-         SELECT thread_id, max(coalesce(received_at, date)) AS last_date,
+         SELECT thread_id, max(LEAST(date, received_at)) AS last_date,
                 bool_or(NOT ('\\Seen' = ANY(flags))) AS unread,
                 bool_or('\\Flagged' = ANY(flags)) AS flagged,
                 bool_or('\\Answered' = ANY(flags)) AS answered,
                 array_agg(id ORDER BY date) AS ids
            FROM messages WHERE folder_id = $1 ${filter}
           GROUP BY thread_id
-          ORDER BY max(coalesce(received_at, date)) DESC NULLS LAST, max(id) DESC
+          ORDER BY max(LEAST(date, received_at)) DESC NULLS LAST, max(id) DESC
           LIMIT $2 OFFSET $3)
        SELECT p.thread_id, p.last_date, p.unread, p.flagged, p.answered, p.ids,
               agg.count, agg.has_attachments, agg.participants,
@@ -481,7 +481,7 @@ function router() {
          CROSS JOIN LATERAL (
            SELECT subject, preview, from_name, from_addr FROM messages m
             WHERE m.folder_id = $1 AND m.thread_id = p.thread_id
-            ORDER BY coalesce(received_at, date) DESC NULLS LAST, m.id DESC LIMIT 1
+            ORDER BY LEAST(date, received_at) DESC NULLS LAST, m.id DESC LIMIT 1
          ) latest
         ORDER BY p.last_date DESC NULLS LAST, p.ids[array_upper(p.ids, 1)] DESC`, params);
 
@@ -799,7 +799,7 @@ function router() {
     const pairs = rows.filter((m) => m.message_id);
     if (!pairs.length) return [];
     return db.many(
-      `SELECT m.id, m.uid, m.flags, m.account_id, m.folder_id, m.message_id, f.path, f.special_use
+      `SELECT m.id, m.uid, m.flags, m.account_id, m.folder_id, m.message_id, m.date, m.received_at, f.path, f.special_use
          FROM messages m JOIN folders f ON f.id = m.folder_id
         WHERE m.account_id = ANY($1::int[]) AND m.message_id = ANY($2::text[]) AND m.id <> ALL($3::bigint[])`,
       [[...new Set(pairs.map((m) => m.account_id))], [...new Set(pairs.map((m) => m.message_id))], known]);
@@ -810,7 +810,7 @@ function router() {
     const action = String(req.body.action || '');
     if (!ids.length) return res.json({ ok: true });
     let rows = await db.many(
-      `SELECT m.id, m.uid, m.flags, m.account_id, m.folder_id, m.message_id, f.path, f.special_use
+      `SELECT m.id, m.uid, m.flags, m.account_id, m.folder_id, m.message_id, m.date, m.received_at, f.path, f.special_use
          FROM messages m JOIN folders f ON f.id = m.folder_id JOIN mail_accounts a ON a.id = m.account_id
         WHERE m.id = ANY($1::bigint[]) AND a.user_id = $2`, [ids, req.user.id]);
     if (action === 'seen' || action === 'unseen') rows = rows.concat(await copiesOf(rows));
@@ -871,8 +871,10 @@ function router() {
           const tw = manager.get(dest.account_id);
           for (const uid of g.uids) {
             const src = await w.fetchSource(g.path, uid);
-            const flags = (rows.find((m) => m.folder_id === g.folderId && Number(m.uid) === uid) || {}).flags || [];
-            await tw.append(dest.path, src, flags.filter((x) => x !== '\\Recent'));
+            const row = rows.find((m) => m.folder_id === g.folderId && Number(m.uid) === uid) || {};
+            const flags = row.flags || [];
+            // Datum der Mail beibehalten (sonst gälte im Ziel der Zeitpunkt des Kopierens)
+            await tw.append(dest.path, src, flags.filter((x) => x !== '\\Recent'), row.received_at || row.date || undefined);
           }
           if (action !== 'copy') await w.expunge(g.path, g.uids);
           touched.add(dest.account_id);

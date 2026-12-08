@@ -636,9 +636,10 @@ class AccountWorker {
     this.scheduleFolderSync(path, 200);
   }
 
-  async append(path, raw, flags) {
+  async append(path, raw, flags, date) {
     const c = await this.client();
-    const res = await c.append(path, raw, flags, new Date());
+    const d = date ? new Date(date) : null;
+    const res = await c.append(path, raw, flags, d && !isNaN(d) ? d : new Date());
     this.scheduleFolderSync(path, 300);
     return res || {};
   }

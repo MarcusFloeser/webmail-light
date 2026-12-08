@@ -70,6 +70,7 @@ const ICONS = {
   chevronDown: 'M6 9l6 6 6-6',
   more: 'M5 12h.01M12 12h.01M19 12h.01',
   move: 'M3 6h6l2 2h10v11H3zM10 14h6M13 11l3 3-3 3',
+  copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
   image: 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15 9h.01',
   print: 'M7 9V3h10v6M7 17H4v-7h16v7h-3M7 14h10v7H7zM17 12h.01',
   check: 'M5 12l5 5 9-10',

@@ -1292,3 +1292,7 @@ input[type=checkbox].switch:checked::after { transform: translateX(18px); }
 .col-sub { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 .col-hint { margin: 8px 0 2px; }
 .col-group h3 { margin: 14px 0 6px; font-size: 13px; }
+
+/* Kopieren per Drag & Drop (Strg/Alt): Plus am Zielordner */
+.drop-copy { position: relative; }
+.drop-copy::after { content: '+'; position: absolute; right: 8px; top: 50%; transform: translateY(-50%); width: 16px; height: 16px; border-radius: 50%; background: var(--accent); color: #fff; font-size: 13px; line-height: 16px; text-align: center; font-weight: 700; }

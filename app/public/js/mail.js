@@ -295,7 +295,7 @@ function threadItem(t) {
         ? cur.threads.filter((x) => cur.selected.has(x.threadId)).flatMap((x) => x.messageIds)
         : t.messageIds;
       e.dataTransfer.setData('application/x-wm-ids', JSON.stringify(ids));
-      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.effectAllowed = 'copyMove';
     },
   },
   h('div', { class: 'thread-left' }, avatar(t.fromName, t.fromAddr, 34), cb),
@@ -356,6 +356,7 @@ function renderBulk() {
     iconButton('star', 'Markieren', async () => { await action(ids(), 'flag'); done(); }),
     iconButton('archive', 'Archivieren', async () => { await action(ids(), 'archive'); done(); }),
     iconButton('move', 'Verschieben', () => moveDialog(ids(), done)),
+    iconButton('copy', 'Kopieren', () => moveDialog(ids(), done, 'copy')),
     iconButton('print', n > 1 ? `${n} ausgewählte Konversationen drucken` : 'Drucken', () => printSelection()),
     iconButton('trash', 'Löschen', async () => { await action(ids(), 'delete'); done(); }),
     h('button', { class: 'link-btn', type: 'button', onClick: () => { cur.selected.clear(); renderThreads(); } }, 'Aufheben'));
@@ -386,6 +387,7 @@ async function action(ids, act, target, opts = {}) {
     if (act === 'delete') toast('Gelöscht');
     else if (act === 'archive') toast('Archiviert');
     else if (act === 'move') toast('Verschoben');
+    else if (act === 'copy') toast(ids.length === 1 ? 'Kopiert' : `${ids.length} Nachrichten kopiert`);
     else if (act === 'spam') toast('Als Spam markiert');
   } catch (err) {
     toast(err.message, 'error');
@@ -454,7 +456,7 @@ export function sortedFolders(folders) {
   });
 }
 
-export function moveDialog(ids, after) {
+export function moveDialog(ids, after, mode = 'move') {
   const list = h('div', { class: 'move-list' });
   const search = h('input', { type: 'search', class: 'move-search', placeholder: 'Ordner suchen …', 'aria-label': 'Ordner suchen' });
   let m;
@@ -472,7 +474,7 @@ export function moveDialog(ids, after) {
         list.appendChild(h('button', {
           type: 'button', class: 'move-item', title: parts.join(' / '),
           style: q ? {} : { paddingLeft: `${12 + (parts.length - 1) * 18}px` },
-          onClick: async () => { m.close(); await action(ids, 'move', f.id); if (after) after(); },
+          onClick: async () => { m.close(); await action(ids, mode, f.id); if (after) after(); },
         }, icon(SPECIAL_ICONS[f.specialUse] || 'folder', 16),
         h('span', {}, q ? parts.join(' / ') : parts[parts.length - 1])));
       }
@@ -484,7 +486,7 @@ export function moveDialog(ids, after) {
     if (e.key === 'Enter') { const first = list.querySelector('.move-item'); if (first) first.click(); }
   });
   render();
-  m = modal({ title: 'Verschieben nach…', body: h('div', { class: 'move-dialog' }, search, list) });
+  m = modal({ title: mode === 'copy' ? 'Kopieren nach…' : 'Verschieben nach…', body: h('div', { class: 'move-dialog' }, search, list) });
   setTimeout(() => search.focus(), 50);
 }
 
@@ -492,18 +494,22 @@ export function makeDropTarget(el, folder) {
   el.addEventListener('dragover', (e) => {
     if (!e.dataTransfer.types.includes('application/x-wm-ids')) return;
     e.preventDefault();
-    e.dataTransfer.dropEffect = 'move';
+    // Strg (Windows/Linux) bzw. Option/Alt (Mac) gedrückt → kopieren statt verschieben
+    const copy = e.ctrlKey || e.altKey;
+    e.dataTransfer.dropEffect = copy ? 'copy' : 'move';
     el.classList.add('drop');
+    el.classList.toggle('drop-copy', copy);
   });
-  el.addEventListener('dragleave', () => el.classList.remove('drop'));
+  el.addEventListener('dragleave', () => el.classList.remove('drop', 'drop-copy'));
   el.addEventListener('drop', async (e) => {
     e.preventDefault();
-    el.classList.remove('drop');
+    el.classList.remove('drop', 'drop-copy');
     let ids;
     try { ids = JSON.parse(e.dataTransfer.getData('application/x-wm-ids')); } catch { return; }
     if (folder.id === cur.folderId) return;
+    const copy = e.ctrlKey || e.altKey || e.dataTransfer.dropEffect === 'copy';
     cur.selected.clear();
-    await action(ids, 'move', folder.id);
+    await action(ids, copy ? 'copy' : 'move', folder.id);
   });
 }
 
@@ -658,6 +664,7 @@ function renderThread() {
     special !== '\\Archive' ? iconButton('archive', 'Archivieren (e)', () => action(currentThreadIdsInFolder(), 'archive')) : null,
     iconButton('trash', special === '\\Trash' ? 'Endgültig löschen' : 'Löschen (#)', () => deleteCurrent()),
     iconButton('move', 'Verschieben (v)', () => moveDialog(currentThreadIdsInFolder())),
+    iconButton('copy', 'Kopieren (Shift+V)', () => moveDialog(currentThreadIdsInFolder(), null, 'copy')),
     iconButton(anyUnread ? 'mailOpen' : 'mail', anyUnread ? 'Als gelesen markieren' : 'Als ungelesen markieren (u)',
       () => action(currentThreadIdsInFolder(), anyUnread ? 'seen' : 'unseen').then(() => renderThread())),
     h('button', {
@@ -1369,6 +1376,7 @@ function onKey(e) {
         const flagged = cur.thread.messages.some((m) => m.flags.includes('\\Flagged'));
         action(currentThreadIdsInFolder(), flagged ? 'unflag' : 'flag').then(() => renderThread());
       } else if (e.key === 'v') moveDialog(currentThreadIdsInFolder());
+      else if (e.key === 'V') moveDialog(currentThreadIdsInFolder(), null, 'copy');
   }
 }
 
